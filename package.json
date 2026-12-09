@@ -1,0 +1,18 @@
+{
+  "name": "mali-trackless-train-sim",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Engineering feasibility, BOM/sourcing map, 3D/2D 4WS chassis CAD, and S-curve multi-body track simulator for a Mali rubber-tired trackless train.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
