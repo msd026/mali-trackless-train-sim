@@ -1,10 +1,7 @@
 /**
  * Multi-body articulated trackless train kinematics & longitudinal/thermal dynamics.
+ * Supports both 'mali-full' (1:1 commercial) and 'us-mini' (1:2.5 US garage prototype) profiles.
  * Zero external dependencies — pure ES module.
- *
- * Vehicle geometry (meters):
- * - Tractor: wheelbase 3.2 m, length 4.6 m (front/rear overhangs 0.7 m), width 2.05 m, rear hitch overhang 1.1 m
- * - Coach:   wheelbase 3.2 m, length 5.2 m (front/rear overhangs 1.0 m), width 2.05 m, rear hitch overhang 1.1 m, front drawbar 1.2 m
  */
 
 import { sampleTrack } from './tracks.js';
@@ -31,9 +28,91 @@ export const VEHICLE_DIMS = {
   }
 };
 
+export const VEHICLE_PROFILES = {
+  'mali-full': VEHICLE_DIMS,
+  'us-mini': {
+    tractor: {
+      wheelbaseM: 1.25,
+      lengthM: 1.85,
+      widthM: 0.98,
+      frontOverhangM: 0.30,
+      rearOverhangM: 0.30,
+      hitchOverhangM: 0.44,
+      maxSteerRad: (38 * Math.PI) / 180
+    },
+    coach: {
+      wheelbaseM: 1.25,
+      lengthM: 2.05,
+      widthM: 0.98,
+      frontOverhangM: 0.40,
+      rearOverhangM: 0.40,
+      hitchOverhangM: 0.44,
+      drawbarLengthM: 0.48,
+      maxSteerRad: (42 * Math.PI) / 180
+    }
+  }
+};
+
+const PROFILE_PHYSICS = {
+  'mali-full': {
+    tractorMassElectricKg: 3350,
+    tractorMassIceKg: 3000,
+    coachGrossMassKg: 3110, // 1850 curb + 1260 payload
+    frontalAreaM2: 4.6,
+    airDensityKgM3: 1.12, // ~42 C Bamako
+    ambientTempC: 42.0,
+    initialMotorTempC: 46.0,
+    wheelRadiusM: 0.36,
+    gearRatio: 11.5,
+    batteryCapacityKwh: 96.0,
+    fuelTankL: 120.0,
+    initialFuelL: 115.0,
+    avgKwhPerKmAsphalt: 0.86,
+    avgKwhPerKmLaterite: 1.38,
+    auxLoadElectricKw: 2.4,
+    auxLoadIceKw: 1.2,
+    coolingBaseWPerK: 95,
+    coolingVelWPerK: 18,
+    thermalCapJPerK: 42000,
+    torqueLossCoeff: 0.000018,
+    startSMax: 35.0,
+    trailStepM: 0.35,
+    strikeSpacingM: 1.2,
+    finishMarginM: 3.0,
+    stanleyGain: 2.6,
+    minSpeedFloorMs: 2.0
+  },
+  'us-mini': {
+    tractorMassElectricKg: 165,
+    tractorMassIceKg: 165,
+    coachGrossMassKg: 365, // 115 curb + 250 payload
+    frontalAreaM2: 1.1,
+    airDensityKgM3: 1.20, // ~22 C US garage
+    ambientTempC: 22.0,
+    initialMotorTempC: 25.0,
+    wheelRadiusM: 0.203, // 16" OD turf tire
+    gearRatio: 8.5,
+    batteryCapacityKwh: 5.12, // 48V 100Ah LiFePO4
+    fuelTankL: 6.5,
+    initialFuelL: 6.2,
+    avgKwhPerKmAsphalt: 0.135,
+    avgKwhPerKmLaterite: 0.22,
+    auxLoadElectricKw: 0.08,
+    auxLoadIceKw: 0.05,
+    coolingBaseWPerK: 28,
+    coolingVelWPerK: 6,
+    thermalCapJPerK: 8500,
+    torqueLossCoeff: 0.00045,
+    startSMax: 12.5,
+    trailStepM: 0.15,
+    strikeSpacingM: 0.5,
+    finishMarginM: 1.5,
+    stanleyGain: 3.2,
+    minSpeedFloorMs: 1.2
+  }
+};
+
 const GRAVITY = 9.81;
-const AIR_DENSITY_BAMAKO = 1.12; // kg/m^3 at ~42 C
-const AMBIENT_TEMP_C = 42.0;
 
 function wrapAngle(a) {
   let r = a;
@@ -48,6 +127,10 @@ function clamp(v, lo, hi) {
 
 function radToDeg(r) {
   return (r * 180) / Math.PI;
+}
+
+function getProfileKey(scaleProfile) {
+  return scaleProfile === 'us-mini' ? 'us-mini' : 'mali-full';
 }
 
 /**
@@ -66,20 +149,20 @@ function computeCorners(rearX, rearY, heading, dims) {
   });
 
   return [
-    toWorld(frontX, halfW),  // FL
-    toWorld(frontX, -halfW), // FR
-    toWorld(backX, -halfW),  // RR
-    toWorld(backX, halfW)    // RL
+    toWorld(frontX, halfW),
+    toWorld(frontX, -halfW),
+    toWorld(backX, -halfW),
+    toWorld(backX, halfW)
   ];
 }
 
 /**
  * Compute 4 wheel positions and orientations [FL, FR, RL, RR].
  */
-function computeWheels(rearX, rearY, heading, frontSteerRad, rearSteerRad, dims) {
+function computeWheels(rearX, rearY, heading, frontSteerRad, rearSteerRad, dims, trackInset = 0.28) {
   const cosH = Math.cos(heading);
   const sinH = Math.sin(heading);
-  const trackHalf = (dims.widthM - 0.28) / 2;
+  const trackHalf = (dims.widthM - trackInset) / 2;
 
   const makeWheel = (lx, ly, steerRad, isFront) => ({
     x: rearX + lx * cosH - ly * sinH,
@@ -192,34 +275,46 @@ function interpolateSampleAtS(samples, sQuery) {
 export class TracklessTrainSim {
   constructor(config = {}) {
     this.config = {
+      scaleProfile: 'mali-full', // 'mali-full' | 'us-mini'
       trackId: 's-curve',
-      steeringMode: '4ws-sync', // '4ws-sync' | '2ws-standard'
-      coachCount: 3,            // 1..4
-      targetSpeedKmh: 15,       // 5..30
-      powertrain: 'electric',   // 'electric' | 'diesel'
-      surfaceOverride: 'auto',  // 'auto' | 'asphalt' | 'laterite'
+      steeringMode: '4ws-sync',  // '4ws-sync' | '2ws-standard'
+      coachCount: 3,             // 1..4
+      targetSpeedKmh: 15,        // 5..30 (or 3..16 in us-mini)
+      powertrain: 'electric',    // 'electric' | 'diesel' | 'gas'
+      surfaceOverride: 'auto',   // 'auto' | 'asphalt' | 'laterite'
       ...config
     };
     this.reset(this.config);
+  }
+
+  _dims() {
+    return VEHICLE_PROFILES[getProfileKey(this.config.scaleProfile)];
+  }
+
+  _phys() {
+    return PROFILE_PHYSICS[getProfileKey(this.config.scaleProfile)];
   }
 
   reset(newConfig = null) {
     if (newConfig) {
       this.config = { ...this.config, ...newConfig };
     }
+    this.config.scaleProfile = getProfileKey(this.config.scaleProfile);
     this.config.coachCount = clamp(Math.round(this.config.coachCount ?? 3), 1, 4);
     this.config.targetSpeedKmh = clamp(Number(this.config.targetSpeedKmh ?? 15), 2, 35);
+
+    const dims = this._dims();
+    const phys = this._phys();
 
     this.trackData = sampleTrack(this.config.trackId, 420);
     const samples = this.trackData.samples;
     const nCoaches = this.config.coachCount;
 
-    // Place tractor far enough along the 38 m entry straight that all coaches start straight on track
-    const dDraw = VEHICLE_DIMS.coach.drawbarLengthM;
-    const lCoach = VEHICLE_DIMS.coach.wheelbaseM;
-    const dHitchCoach = VEHICLE_DIMS.coach.hitchOverhangM;
-    const dHitchTractor = VEHICLE_DIMS.tractor.hitchOverhangM;
-    const startTractorS = Math.min(35.0, this.trackData.totalLengthM * 0.3);
+    const dDraw = dims.coach.drawbarLengthM;
+    const lCoach = dims.coach.wheelbaseM;
+    const dHitchCoach = dims.coach.hitchOverhangM;
+    const dHitchTractor = dims.tractor.hitchOverhangM;
+    const startTractorS = Math.min(phys.startSMax, this.trackData.totalLengthM * 0.3);
 
     const p0 = interpolateSampleAtS(samples, startTractorS);
     this.tractor = {
@@ -263,7 +358,6 @@ export class TracklessTrainSim {
       prevHitchY = ry - dHitchCoach * Math.sin(prevHeading);
     }
 
-    // Dynamic & telemetry state
     this.speedMs = this.config.targetSpeedKmh / 3.6;
     this.elapsedS = 0;
     this.distanceM = 0;
@@ -276,21 +370,20 @@ export class TracklessTrainSim {
     this.currentOffTrackM = 0;
     this.maxHitchAngleDeg = 0;
     this.curbCollision = false;
-    this.curbStrikes = []; // { x, y, s, vehicleIndex }
+    this.curbStrikes = [];
 
-    this.batterySocPct = 88.0; // % of 96 kWh LFP pack
-    this.batteryCapacityKwh = 96.0;
-    this.fuelRemainingL = 115.0; // L of 120 L diesel tank
-    this.fuelTankL = 120.0;
-    this.fuelLPer100Km = 18.5;
-    this.motorTempC = 46.0; // warm operational start at 42 C Bamako ambient
+    this.batterySocPct = 88.0;
+    this.batteryCapacityKwh = phys.batteryCapacityKwh;
+    this.fuelRemainingL = phys.initialFuelL;
+    this.fuelTankL = phys.fuelTankL;
+    this.fuelLPer100Km = this.config.scaleProfile === 'us-mini' ? 3.8 : 18.5;
+    this.motorTempC = phys.initialMotorTempC;
     this.powerKw = 0;
     this.torqueNm = 0;
     this.gradePct = 0;
     this.activeSurface = p0.surface;
     this.speedBumpJolt = 0;
 
-    // Trails & swept-envelope buffers along track samples
     this.trails = {
       tractor: [{ x: this.tractor.x, y: this.tractor.y }],
       coaches: this.coaches.map((c) => [{ x: c.x, y: c.y }])
@@ -310,15 +403,18 @@ export class TracklessTrainSim {
   }
 
   updateConfig(partial = {}) {
+    const prevProfile = this.config.scaleProfile;
     const prevTrack = this.config.trackId;
     const prevCoaches = this.config.coachCount;
     const prevMode = this.config.steeringMode;
 
     this.config = { ...this.config, ...partial };
+    this.config.scaleProfile = getProfileKey(this.config.scaleProfile);
     this.config.coachCount = clamp(Math.round(this.config.coachCount ?? 3), 1, 4);
     this.config.targetSpeedKmh = clamp(Number(this.config.targetSpeedKmh ?? 15), 2, 35);
 
     if (
+      this.config.scaleProfile !== prevProfile ||
       this.config.trackId !== prevTrack ||
       this.config.coachCount !== prevCoaches ||
       this.config.steeringMode !== prevMode
@@ -330,6 +426,8 @@ export class TracklessTrainSim {
   _recordEnvelopeSnapshot() {
     const samples = this.trackData.samples;
     const halfRoad = this.trackData.roadWidthM / 2;
+    const dims = this._dims();
+    const phys = this._phys();
 
     const processCorners = (corners, hintIdx, vehicleIndex) => {
       for (let c = 0; c < corners.length; c++) {
@@ -345,7 +443,7 @@ export class TracklessTrainSim {
           b.curbStrike = true;
           if (
             this.curbStrikes.length === 0 ||
-            Math.abs(this.curbStrikes[this.curbStrikes.length - 1].s - proj.s) > 1.2
+            Math.abs(this.curbStrikes[this.curbStrikes.length - 1].s - proj.s) > phys.strikeSpacingM
           ) {
             if (this.curbStrikes.length < 120) {
               this.curbStrikes.push({ x: pt.x, y: pt.y, s: proj.s, vehicleIndex });
@@ -356,7 +454,7 @@ export class TracklessTrainSim {
     };
 
     processCorners(
-      computeCorners(this.tractor.x, this.tractor.y, this.tractor.heading, VEHICLE_DIMS.tractor),
+      computeCorners(this.tractor.x, this.tractor.y, this.tractor.heading, dims.tractor),
       this.tractor.trackIdx,
       0
     );
@@ -364,7 +462,7 @@ export class TracklessTrainSim {
     for (let i = 0; i < this.coaches.length; i++) {
       const coach = this.coaches[i];
       processCorners(
-        computeCorners(coach.x, coach.y, coach.heading, VEHICLE_DIMS.coach),
+        computeCorners(coach.x, coach.y, coach.heading, dims.coach),
         coach.trackIdx,
         i + 1
       );
@@ -374,6 +472,8 @@ export class TracklessTrainSim {
   _subStep(dt) {
     const samples = this.trackData.samples;
     const totalLen = this.trackData.totalLengthM;
+    const dims = this._dims();
+    const phys = this._phys();
 
     // 1. Longitudinal speed control
     const targetMs = this.config.targetSpeedKmh / 3.6;
@@ -381,31 +481,33 @@ export class TracklessTrainSim {
     const accel = clamp(speedErr * 2.5, -1.8, 1.4);
     this.speedMs = clamp(this.speedMs + accel * dt, 0.2, 11.0);
 
-    // 2. Tractor steering controller (curvature feedforward + cross-track/heading feedback)
+    // 2. Tractor steering controller
     const tProj = projectToTrack(samples, this.tractor.x, this.tractor.y, this.tractor.trackIdx, 40);
     this.tractor.trackIdx = tProj.idx;
     this.tractorS = tProj.s;
 
-    const frontAxleS = Math.min(totalLen, tProj.s + VEHICLE_DIMS.tractor.wheelbaseM * 0.52);
+    const frontAxleS = Math.min(totalLen, tProj.s + dims.tractor.wheelbaseM * 0.52);
     const laSample = interpolateSampleAtS(samples, frontAxleS);
-    const deltaFF = Math.atan(VEHICLE_DIMS.tractor.wheelbaseM * laSample.curvature);
+    const deltaFF = Math.atan(dims.tractor.wheelbaseM * laSample.curvature);
 
     const headingErr = wrapAngle(tProj.heading - this.tractor.heading);
-    const crossTrackErr = -tProj.signedLateral; // positive if tractor is to right of track -> steer left (+)
-    const stanleyTerm = Math.atan2(2.6 * crossTrackErr, Math.max(2.0, this.speedMs));
+    const crossTrackErr = -tProj.signedLateral;
+    const stanleyTerm = Math.atan2(
+      phys.stanleyGain * crossTrackErr,
+      Math.max(phys.minSpeedFloorMs, this.speedMs)
+    );
     const desiredSteer = clamp(
       deltaFF + 1.15 * headingErr + stanleyTerm,
-      -VEHICLE_DIMS.tractor.maxSteerRad,
-      VEHICLE_DIMS.tractor.maxSteerRad
+      -dims.tractor.maxSteerRad,
+      dims.tractor.maxSteerRad
     );
 
-    const maxSteerRate = 2.6; // rad/s
+    const maxSteerRate = 2.6;
     const steerDiff = clamp(desiredSteer - this.tractor.frontSteerRad, -maxSteerRate * dt, maxSteerRate * dt);
     this.tractor.frontSteerRad += steerDiff;
 
-    // Tractor kinematic update (rear axle reference)
     const v = this.speedMs;
-    const lt = VEHICLE_DIMS.tractor.wheelbaseM;
+    const lt = dims.tractor.wheelbaseM;
     const psi0 = this.tractor.heading;
     const omega0 = (v / lt) * Math.tan(this.tractor.frontSteerRad);
 
@@ -414,8 +516,7 @@ export class TracklessTrainSim {
     this.tractor.heading = wrapAngle(psi0 + omega0 * dt);
     this.tractor.offTrackM = tProj.absLateral;
 
-    // Tractor hitch velocity & position (at rear hitch overhang 1.1 m behind rear axle)
-    const dHitchT = VEHICLE_DIMS.tractor.hitchOverhangM;
+    const dHitchT = dims.tractor.hitchOverhangM;
     const psi0New = this.tractor.heading;
     let prevHitchX = this.tractor.x - dHitchT * Math.cos(psi0New);
     let prevHitchY = this.tractor.y - dHitchT * Math.sin(psi0New);
@@ -424,19 +525,15 @@ export class TracklessTrainSim {
     let prevBodyHeading = psi0New;
 
     // 3. Multi-coach articulated kinematic chain
-    const lCoach = VEHICLE_DIMS.coach.wheelbaseM;
-    const dDraw = VEHICLE_DIMS.coach.drawbarLengthM;
-    const dHitchC = VEHICLE_DIMS.coach.hitchOverhangM;
+    const lCoach = dims.coach.wheelbaseM;
+    const dDraw = dims.coach.drawbarLengthM;
+    const dHitchC = dims.coach.hitchOverhangM;
     const is4WS = this.config.steeringMode === '4ws-sync';
 
-    // Ackermann pantograph linkage constants for 4WS follow-the-leader geometry:
-    // Chosen so every coach's front axle and rear hitch lie on the same turning radius
-    // (x_ICR + d_hitch = L_c - x_ICR => x_ICR = (L_c - d_hitch) / 2 = 1.05 m),
-    // preventing outward cumulative drift across coaches 1..4 on tight S-curves.
-    const xIcr = (lCoach - dHitchC) * 0.5; // 1.05 m ahead of rear axle
-    const frontArm = lCoach - xIcr;       // 2.15 m
-    const gainFront4WS = frontArm / (frontArm + 0.5 * dDraw); // 2.15 / 2.75 = 0.7818
-    const ratioRear4WS = xIcr / frontArm;                     // 1.05 / 2.15 = 0.4884
+    const xIcr = (lCoach - dHitchC) * 0.5;
+    const frontArm = lCoach - xIcr;
+    const gainFront4WS = frontArm / (frontArm + 0.5 * dDraw);
+    const ratioRear4WS = xIcr / frontArm;
 
     let stepMaxOffTrack = 0;
     let stepBumpHit = tProj.isSpeedBump;
@@ -460,7 +557,6 @@ export class TracklessTrainSim {
       let vFrontY = 0;
 
       if (!is4WS) {
-        // 2WS-Standard: turntable drawbar steers front axle directly; rear axle is fixed (0 steer)
         const alpha = wrapAngle(thetaDraw - psi);
         const vFront = vHAlong;
         dThetaDraw = vHPerp / dDraw;
@@ -471,17 +567,16 @@ export class TracklessTrainSim {
         coach.frontSteerRad = clamp(alpha, -1.25, 1.25);
         coach.rearSteerRad = 0;
       } else {
-        // 4WS-Sync: crossed pantograph linkage steers front toward drawbar and counter-steers rear
         const alpha = wrapAngle(thetaDraw - psi);
         const deltaF = clamp(
           gainFront4WS * alpha,
-          -VEHICLE_DIMS.coach.maxSteerRad,
-          VEHICLE_DIMS.coach.maxSteerRad
+          -dims.coach.maxSteerRad,
+          dims.coach.maxSteerRad
         );
         const deltaR = clamp(
           -ratioRear4WS * deltaF,
-          -VEHICLE_DIMS.coach.maxSteerRad,
-          VEHICLE_DIMS.coach.maxSteerRad
+          -dims.coach.maxSteerRad,
+          dims.coach.maxSteerRad
         );
 
         const frontAngle = psi + deltaF;
@@ -503,7 +598,6 @@ export class TracklessTrainSim {
       const thetaDrawNew = wrapAngle(thetaDraw + dThetaDraw * dt);
       const psiNew = wrapAngle(psi + dPsi * dt);
 
-      // Exact rigid-link reconstruction from updated previous hitch point
       const frontX = prevHitchX - dDraw * Math.cos(thetaDrawNew);
       const frontY = prevHitchY - dDraw * Math.sin(thetaDrawNew);
       const rearX = frontX - lCoach * Math.cos(psiNew);
@@ -514,14 +608,12 @@ export class TracklessTrainSim {
       coach.x = rearX;
       coach.y = rearY;
 
-      // Hitch angle (drawbar relative to preceding vehicle body)
       const hitchDeg = radToDeg(wrapAngle(thetaDrawNew - prevBodyHeading));
       coach.hitchAngleDeg = hitchDeg;
       if (Math.abs(hitchDeg) > this.maxHitchAngleDeg) {
         this.maxHitchAngleDeg = Math.abs(hitchDeg);
       }
 
-      // Compute coach off-tracking from rear axle, center, and front axle
       const cProjRear = projectToTrack(samples, rearX, rearY, coach.trackIdx, 40);
       const midX = (rearX + frontX) * 0.5;
       const midY = (rearY + frontY) * 0.5;
@@ -533,7 +625,6 @@ export class TracklessTrainSim {
       if (coach.offTrackM > stepMaxOffTrack) stepMaxOffTrack = coach.offTrackM;
       if (cProjRear.isSpeedBump || cProjFront.isSpeedBump) stepBumpHit = true;
 
-      // Propagate rear hitch position and velocity to next coach
       const nPsiNewX = -Math.sin(psiNew);
       const nPsiNewY = Math.cos(psiNew);
       prevHitchX = rearX - dHitchC * Math.cos(psiNew);
@@ -557,14 +648,13 @@ export class TracklessTrainSim {
     this.gradePct = tProj.gradePct;
 
     const crr = surface === 'laterite' ? 0.035 : 0.014;
-    const isElectric = this.config.powertrain !== 'diesel';
-    const tractorMass = isElectric ? 3350 : 3000;
-    const coachGrossMass = 3110;
-    const totalMass = tractorMass + this.coaches.length * coachGrossMass;
+    const isElectric = this.config.powertrain === 'electric';
+    const tractorMass = isElectric ? phys.tractorMassElectricKg : phys.tractorMassIceKg;
+    const totalMass = tractorMass + this.coaches.length * phys.coachGrossMassKg;
 
     const thetaGrade = Math.atan(this.gradePct / 100);
     const fRoll = totalMass * GRAVITY * crr * Math.cos(thetaGrade);
-    const fAero = 0.5 * AIR_DENSITY_BAMAKO * 0.72 * 4.6 * v * v;
+    const fAero = 0.5 * phys.airDensityKgM3 * 0.72 * phys.frontalAreaM2 * v * v;
     const fGrade = totalMass * GRAVITY * Math.sin(thetaGrade);
     const fAccel = totalMass * accel;
     const fTraction = fRoll + fAero + fGrade + fAccel;
@@ -577,16 +667,13 @@ export class TracklessTrainSim {
     if (pMechKw >= 0) {
       pSourceKw = pMechKw / effDrive;
     } else {
-      // Electric regenerative braking recovers energy on downhill; diesel uses engine braking
       pSourceKw = isElectric ? pMechKw * effRegen : 0;
     }
 
-    const auxLoadKw = isElectric ? 2.4 : 1.2;
+    const auxLoadKw = isElectric ? phys.auxLoadElectricKw : phys.auxLoadIceKw;
     this.powerKw = pSourceKw + auxLoadKw;
 
-    const wheelRadius = 0.36;
-    const gearRatio = 11.5;
-    this.torqueNm = (fTraction * wheelRadius) / (gearRatio * effDrive);
+    this.torqueNm = (fTraction * phys.wheelRadiusM) / (phys.gearRatio * effDrive);
 
     if (isElectric) {
       const deltaKwh = (this.powerKw * dt) / 3600;
@@ -596,23 +683,30 @@ export class TracklessTrainSim {
         100
       );
     } else {
-      // Diesel BSFC ~ 225 g/kWh, diesel density ~ 0.835 kg/L
-      const fuelRateLh = Math.max(1.8, (Math.max(2.5, this.powerKw) * 0.225) / 0.835);
-      const speedKmh = Math.max(3.0, v * 3.6);
+      const isGas = this.config.powertrain === 'gas';
+      const bsfcKgPerKwh = isGas ? 0.31 : 0.225;
+      const densityKgPerL = isGas ? 0.745 : 0.835;
+      const minIdleLh = isGas ? 0.55 : 1.8;
+      const minLoadKw = isGas ? 0.8 : 2.5;
+      const fuelRateLh = Math.max(minIdleLh, (Math.max(minLoadKw, this.powerKw) * bsfcKgPerKwh) / densityKgPerL);
+      const speedKmh = Math.max(2.0, v * 3.6);
       this.fuelLPer100Km = (fuelRateLh / speedKmh) * 100;
       this.fuelRemainingL = Math.max(0, this.fuelRemainingL - (fuelRateLh * dt) / 3600);
     }
 
-    // Motor / drivetrain thermal rise above Bamako 42 C ambient
-    const pLossKw = Math.abs(pSourceKw) * (1 - effDrive) + 0.000018 * this.torqueNm * this.torqueNm;
-    const coolingWPerK = 95 + 18 * v; // forced air cooling increases with speed
-    const thermalCapJPerK = 42000;
-    const dTemp = ((pLossKw * 1000 - coolingWPerK * (this.motorTempC - AMBIENT_TEMP_C)) / thermalCapJPerK) * dt;
-    this.motorTempC = clamp(this.motorTempC + dTemp, AMBIENT_TEMP_C, 120);
+    const pLossKw =
+      Math.abs(pSourceKw) * (1 - effDrive) +
+      phys.torqueLossCoeff * this.torqueNm * this.torqueNm;
+    const coolingWPerK = phys.coolingBaseWPerK + phys.coolingVelWPerK * v;
+    const dTemp =
+      ((pLossKw * 1000 - coolingWPerK * (this.motorTempC - phys.ambientTempC)) /
+        phys.thermalCapJPerK) *
+      dt;
+    this.motorTempC = clamp(this.motorTempC + dTemp, phys.ambientTempC, 120);
 
-    // Speed bump suspension jolt decay & trigger
     if (stepBumpHit) {
-      const targetJolt = clamp((v / 4.2) * (v / 4.2) * 0.85, 0.2, 1.0);
+      const vRef = this.config.scaleProfile === 'us-mini' ? 2.8 : 4.2;
+      const targetJolt = clamp((v / vRef) * (v / vRef) * 0.85, 0.2, 1.0);
       this.speedBumpJolt = Math.max(this.speedBumpJolt, targetJolt);
     } else {
       this.speedBumpJolt = Math.max(0, this.speedBumpJolt - dt * 1.8);
@@ -621,7 +715,7 @@ export class TracklessTrainSim {
     this.elapsedS += dt;
     this.distanceM += v * dt;
 
-    if (this.tractorS >= totalLen - 3.0) {
+    if (this.tractorS >= totalLen - phys.finishMarginM) {
       this.finished = true;
     }
   }
@@ -641,8 +735,8 @@ export class TracklessTrainSim {
       this._subStep(subDt);
     }
 
-    // Record trails every ~0.35 m of travel
-    if (this.distanceM - this._lastTrailDist >= 0.35) {
+    const phys = this._phys();
+    if (this.distanceM - this._lastTrailDist >= phys.trailStepM) {
       this._lastTrailDist = this.distanceM;
       this.trails.tractor.push({ x: this.tractor.x, y: this.tractor.y });
       if (this.trails.tractor.length > 600) this.trails.tractor.shift();
@@ -656,8 +750,10 @@ export class TracklessTrainSim {
   }
 
   getState() {
-    const tDims = VEHICLE_DIMS.tractor;
-    const cDims = VEHICLE_DIMS.coach;
+    const dims = this._dims();
+    const tDims = dims.tractor;
+    const cDims = dims.coach;
+    const trackInset = this.config.scaleProfile === 'us-mini' ? 0.12 : 0.28;
 
     const tractorState = {
       x: this.tractor.x,
@@ -677,7 +773,8 @@ export class TracklessTrainSim {
         this.tractor.heading,
         this.tractor.frontSteerRad,
         0,
-        tDims
+        tDims,
+        trackInset
       ),
       corners: computeCorners(this.tractor.x, this.tractor.y, this.tractor.heading, tDims)
     };
@@ -707,14 +804,21 @@ export class TracklessTrainSim {
         drawbarStart: { x: prevHitch.x, y: prevHitch.y },
         drawbarEnd: frontAxle,
         hitchPoint,
-        wheels: computeWheels(c.x, c.y, c.heading, c.frontSteerRad, c.rearSteerRad, cDims),
+        wheels: computeWheels(
+          c.x,
+          c.y,
+          c.heading,
+          c.frontSteerRad,
+          c.rearSteerRad,
+          cDims,
+          trackInset
+        ),
         corners: computeCorners(c.x, c.y, c.heading, cDims)
       };
       prevHitch = hitchPoint;
       return state;
     });
 
-    // Build swept-envelope left/right ribbons from populated buckets
     const sweptLeft = [];
     const sweptRight = [];
     const sweptSamples = [];
@@ -734,6 +838,7 @@ export class TracklessTrainSim {
 
     return {
       config: { ...this.config },
+      dims,
       trackData: this.trackData,
       finished: this.finished,
       tractor: tractorState,
@@ -749,7 +854,10 @@ export class TracklessTrainSim {
   }
 
   getTelemetry() {
-    let sweptPathWidthM = VEHICLE_DIMS.tractor.widthM;
+    const dims = this._dims();
+    const phys = this._phys();
+
+    let sweptPathWidthM = dims.tractor.widthM;
     for (let i = 0; i < this.envelopeBuckets.length; i++) {
       const b = this.envelopeBuckets[i];
       if (b.minLat !== null && b.maxLat !== null) {
@@ -758,21 +866,24 @@ export class TracklessTrainSim {
       }
     }
 
-    const isElectric = this.config.powertrain !== 'diesel';
+    const isElectric = this.config.powertrain === 'electric';
     const speedKmh = this.speedMs * 3.6;
     const jackknifeRisk =
       this.maxHitchAngleDeg > 45 ? 'HIGH' : this.maxHitchAngleDeg > 30 ? 'MODERATE' : 'LOW';
 
     const usableKwh = (this.batterySocPct / 100) * this.batteryCapacityKwh;
-    const avgKwhPerKm = this.activeSurface === 'laterite' ? 1.38 : 0.86;
+    const avgKwhPerKm =
+      this.activeSurface === 'laterite' ? phys.avgKwhPerKmLaterite : phys.avgKwhPerKmAsphalt;
+    const minFuelFloor = this.config.scaleProfile === 'us-mini' ? 2.0 : 8.0;
     const rangeRemainingKm = isElectric
       ? usableKwh / avgKwhPerKm
-      : (this.fuelRemainingL / Math.max(8, this.fuelLPer100Km)) * 100;
+      : (this.fuelRemainingL / Math.max(minFuelFloor, this.fuelLPer100Km)) * 100;
 
-    const progressDenom = Math.max(1, this.trackData.totalLengthM - 3.0 - this.startS);
+    const progressDenom = Math.max(1, this.trackData.totalLengthM - phys.finishMarginM - this.startS);
     const progressPct = clamp(((this.tractorS - this.startS) / progressDenom) * 100, 0, 100);
 
     return {
+      scaleProfile: this.config.scaleProfile,
       speedKmh,
       distanceM: this.distanceM,
       progressPct,
@@ -792,7 +903,7 @@ export class TracklessTrainSim {
       fuelLPer100Km: this.fuelLPer100Km,
       rangeRemainingKm,
       motorTempC: this.motorTempC,
-      ambientTempC: AMBIENT_TEMP_C,
+      ambientTempC: phys.ambientTempC,
       speedBumpJolt: this.speedBumpJolt,
       coachOffTracksM: this.coaches.map((c) => c.offTrackM),
       finished: this.finished
@@ -801,19 +912,33 @@ export class TracklessTrainSim {
 
   /**
    * Fast deterministic headless rollout comparing '4ws-sync' vs '2ws-standard'
-   * on any track and coach count without mutating the live simulation.
+   * on any track, coach count, and scale profile without mutating the live simulation.
    */
-  compareSteeringModes(trackId = this.config.trackId, coachCount = this.config.coachCount) {
-    return compareSteeringModes(trackId, coachCount, this.config.targetSpeedKmh);
+  compareSteeringModes(
+    trackId = this.config.trackId,
+    coachCount = this.config.coachCount,
+    speedKmh = this.config.targetSpeedKmh,
+    scaleProfile = this.config.scaleProfile
+  ) {
+    return compareSteeringModes(trackId, coachCount, speedKmh, scaleProfile);
   }
 }
 
 /**
  * Standalone deterministic A/B steering-mode comparison helper.
  */
-export function compareSteeringModes(trackId = 's-curve', coachCount = 3, speedKmh = 15) {
+export function compareSteeringModes(
+  trackId = 's-curve',
+  coachCount = 3,
+  speedKmh = 15,
+  scaleProfile = 'mali-full'
+) {
+  const resolvedProfile =
+    scaleProfile || (String(trackId).startsWith('us-') ? 'us-mini' : 'mali-full');
+
   const runMode = (steeringMode) => {
     const sim = new TracklessTrainSim({
+      scaleProfile: resolvedProfile,
       trackId,
       steeringMode,
       coachCount,
@@ -847,6 +972,7 @@ export function compareSteeringModes(trackId = 's-curve', coachCount = 3, speedK
       : 0;
 
   return {
+    scaleProfile: getProfileKey(resolvedProfile),
     trackId,
     coachCount,
     fourWs,

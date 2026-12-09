@@ -1,10 +1,11 @@
 import './styles/main.css';
 
-import { TRACKS } from './sim/tracks.js';
+import { getTracksForProfile } from './sim/tracks.js';
 import { createTrackSimulatorView } from './sim/trackCanvas.js';
 import { createChassis3DView } from './chassis/chassis3d.js';
 import { createChassisBlueprintView } from './chassis/chassisBlueprint.js';
 import { CHASSIS_CALLOUTS } from './data/projectData.js';
+import { US_CHASSIS_CALLOUTS } from './data/usSmallScaleData.js';
 import { createFeasibilityView } from './ui/feasibilityView.js';
 import { createSourcingMapView } from './ui/sourcingMap.js';
 
@@ -16,36 +17,46 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+let activeProfile = 'us-mini'; // Default: US Small-Scale (1:2.5 Garage)
+
 const app = document.querySelector('#app');
 
 app.innerHTML = `
   <div class="app-shell">
     <header class="topbar">
       <div class="brand">
-        <div class="brand-mark">MTT</div>
+        <div class="brand-mark">KT</div>
         <div>
-          <h1 class="brand-title">Mali Trackless Train — Engineering Workbench</h1>
-          <p class="brand-subtitle">
-            <span class="mali-flag-bar" aria-hidden="true"><span></span><span></span><span></span></span>
-            <span>Bamako 4WS Shuttle &middot; S355 Modular Chassis &middot; S-Curve &amp; UEMOA Supply Chain</span>
-          </p>
+          <h1 class="brand-title">Kala-Train — 4WS Trackless Train Engineering Workbench</h1>
+          <p class="brand-subtitle" id="brand-subtitle"></p>
         </div>
       </div>
 
-      <nav class="tab-nav" role="tablist" aria-label="Engineering Workbench Tabs">
-        <button type="button" class="tab-btn active" data-tab="sim" role="tab" aria-selected="true">
-          <span class="tab-badge">01</span> Track Simulation (S-Curve)
-        </button>
-        <button type="button" class="tab-btn" data-tab="chassis" role="tab" aria-selected="false">
-          <span class="tab-badge">02</span> Chassis Design (3D &amp; 2D)
-        </button>
-        <button type="button" class="tab-btn" data-tab="feasibility" role="tab" aria-selected="false">
-          <span class="tab-badge">03</span> Feasibility, BOM &amp; ROI
-        </button>
-        <button type="button" class="tab-btn" data-tab="map" role="tab" aria-selected="false">
-          <span class="tab-badge">04</span> Mali &amp; Regional Map
-        </button>
-      </nav>
+      <div class="topbar-right">
+        <div class="profile-switcher" id="global-profile-switcher" role="group" aria-label="Build Scale Profile">
+          <button type="button" class="profile-btn active" data-profile="us-mini">
+            US Small-Scale (1:2.5 Garage)
+          </button>
+          <button type="button" class="profile-btn mali-mode" data-profile="mali-full">
+            Mali Full-Size (1:1 Commercial)
+          </button>
+        </div>
+
+        <nav class="tab-nav" role="tablist" aria-label="Engineering Workbench Tabs">
+          <button type="button" class="tab-btn active" data-tab="sim" role="tab" aria-selected="true">
+            <span class="tab-badge">01</span> Track Simulation (S-Curve)
+          </button>
+          <button type="button" class="tab-btn" data-tab="chassis" role="tab" aria-selected="false">
+            <span class="tab-badge">02</span> Chassis Design (3D &amp; 2D)
+          </button>
+          <button type="button" class="tab-btn" data-tab="feasibility" role="tab" aria-selected="false">
+            <span class="tab-badge">03</span> Feasibility, BOM &amp; ROI
+          </button>
+          <button type="button" class="tab-btn" data-tab="map" id="tab-btn-map" role="tab" aria-selected="false">
+            <span class="tab-badge">04</span> US Suppliers &amp; Build Guide
+          </button>
+        </nav>
+      </div>
     </header>
 
     <main class="workspace">
@@ -60,14 +71,7 @@ app.innerHTML = `
             <div class="panel-body control-stack">
               <div class="control-group">
                 <label class="control-label" for="sim-track">Test Route / Corridor</label>
-                <select id="sim-track" class="select-input">
-                  ${TRACKS.map(
-                    (t) =>
-                      `<option value="${escapeHtml(t.id)}" ${
-                        t.id === 's-curve' ? 'selected' : ''
-                      }>${escapeHtml(t.name)}</option>`
-                  ).join('')}
-                </select>
+                <select id="sim-track" class="select-input"></select>
               </div>
 
               <div class="control-group">
@@ -81,24 +85,24 @@ app.innerHTML = `
               <div class="control-group">
                 <label class="control-label" for="sim-coaches">
                   Coach Count
-                  <span class="control-value" id="sim-coaches-val">3 coaches</span>
+                  <span class="control-value" id="sim-coaches-val">2 coaches</span>
                 </label>
-                <input id="sim-coaches" type="range" min="1" max="4" step="1" value="3" />
+                <input id="sim-coaches" type="range" min="1" max="3" step="1" value="2" />
               </div>
 
               <div class="control-group">
                 <label class="control-label" for="sim-speed">
                   Target Cruise Speed
-                  <span class="control-value" id="sim-speed-val">18 km/h</span>
+                  <span class="control-value" id="sim-speed-val">10 km/h</span>
                 </label>
-                <input id="sim-speed" type="range" min="5" max="30" step="1" value="18" />
+                <input id="sim-speed" type="range" min="3" max="16" step="1" value="10" />
               </div>
 
               <div class="control-group">
                 <span class="control-label">Powertrain</span>
                 <div class="segmented" id="sim-powertrain">
-                  <button type="button" class="seg-btn active emerald" data-val="electric">Electric LFP</button>
-                  <button type="button" class="seg-btn" data-val="diesel">Diesel</button>
+                  <button type="button" class="seg-btn active emerald" data-val="electric" id="sim-pt-elec">48V LFP Electric</button>
+                  <button type="button" class="seg-btn" data-val="gas" id="sim-pt-comb">Predator 420cc Gas</button>
                 </div>
               </div>
 
@@ -175,8 +179,8 @@ app.innerHTML = `
                   <div class="telem-sub" id="tel-range">-- km remaining</div>
                 </div>
                 <div class="telem-card" id="card-temp">
-                  <div class="telem-label">Motor Temp (42°C Amb)</div>
-                  <div class="telem-value" id="tel-temp">42.0°C</div>
+                  <div class="telem-label" id="tel-temp-label">Motor Temp (22°C Amb)</div>
+                  <div class="telem-value" id="tel-temp">22.0°C</div>
                   <div class="telem-sub" id="tel-dist">Dist: 0 m</div>
                 </div>
               </div>
@@ -227,15 +231,15 @@ app.innerHTML = `
               <div class="control-group">
                 <span class="control-label">Powertrain Configuration</span>
                 <div class="segmented" id="cad-powertrain">
-                  <button type="button" class="seg-btn active emerald" data-val="electric">Electric LFP</button>
-                  <button type="button" class="seg-btn" data-val="diesel">Diesel Donor</button>
+                  <button type="button" class="seg-btn active emerald" data-val="electric" id="cad-pt-elec">48V LFP</button>
+                  <button type="button" class="seg-btn" data-val="gas" id="cad-pt-comb">Predator 420cc Gas</button>
                 </div>
               </div>
 
               <div class="control-group" id="cad-layers-group">
                 <span class="control-label">3D Assembly Layers</span>
                 <label class="toggle-pill">
-                  <span>S355 Ladder Frame</span>
+                  <span id="cad-layer-frame-label">2&quot;x2&quot; A36 Ladder Frame</span>
                   <input type="checkbox" data-layer="frame" checked />
                 </label>
                 <label class="toggle-pill">
@@ -298,7 +302,7 @@ app.innerHTML = `
         <div id="feasibility-host"></div>
       </section>
 
-      <!-- TAB 4: MALI & REGIONAL MANUFACTURING MAP -->
+      <!-- TAB 4: SUPPLIER MAP / BUILD ROADMAP -->
       <section class="tab-panel" id="panel-map" role="tabpanel">
         <div id="sourcing-map-host"></div>
       </section>
@@ -320,10 +324,8 @@ const tabPanels = {
 let chassis3d = null;
 let chassis2d = null;
 let cadMode = '3d';
-let activeTab = 'sim';
 
 function switchTab(nextTab) {
-  activeTab = nextTab;
   tabButtons.forEach((btn) => {
     const isActive = btn.dataset.tab === nextTab;
     btn.classList.toggle('active', isActive);
@@ -350,10 +352,11 @@ tabButtons.forEach((btn) => {
 // Tab 1: Track Simulation Wiring
 // ---------------------------------------------------------------------------
 const simState = {
-  trackId: 's-curve',
+  scaleProfile: activeProfile,
+  trackId: 'us-driveway-scurve',
   steeringMode: '4ws-sync',
-  coachCount: 3,
-  targetSpeedKmh: 18,
+  coachCount: 2,
+  targetSpeedKmh: 10,
   powertrain: 'electric',
   surface: 'auto',
   cameraMode: 'fit',
@@ -361,11 +364,19 @@ const simState = {
   playing: true,
 };
 
+const brandSubtitleEl = app.querySelector('#brand-subtitle');
+const tabBtnMap = app.querySelector('#tab-btn-map');
 const trackSelect = app.querySelector('#sim-track');
 const trackDescEl = app.querySelector('#sim-track-desc');
 const abBannerEl = app.querySelector('#sim-ab-banner');
 const playPauseBtn = app.querySelector('#sim-play-pause');
 const resetBtn = app.querySelector('#sim-reset');
+const simCoachesInput = app.querySelector('#sim-coaches');
+const simCoachesVal = app.querySelector('#sim-coaches-val');
+const simSpeedInput = app.querySelector('#sim-speed');
+const simSpeedVal = app.querySelector('#sim-speed-val');
+const simPtElecBtn = app.querySelector('#sim-pt-elec');
+const simPtCombBtn = app.querySelector('#sim-pt-comb');
 
 const telOfftrack = app.querySelector('#tel-offtrack');
 const telOfftrackCur = app.querySelector('#tel-offtrack-cur');
@@ -380,11 +391,31 @@ const telTorque = app.querySelector('#tel-torque');
 const telEnergyLabel = app.querySelector('#tel-energy-label');
 const telSoc = app.querySelector('#tel-soc');
 const telRange = app.querySelector('#tel-range');
+const telTempLabel = app.querySelector('#tel-temp-label');
 const telTemp = app.querySelector('#tel-temp');
 const telDist = app.querySelector('#tel-dist');
 const cardCurb = app.querySelector('#card-curb');
 const cardOfftrack = app.querySelector('#card-offtrack');
 const cardTemp = app.querySelector('#card-temp');
+
+function populateTrackDropdown(profile) {
+  const tracks = getTracksForProfile(profile);
+  const defaultTrackId = profile === 'us-mini' ? 'us-driveway-scurve' : 's-curve';
+  simState.trackId = tracks.some((t) => t.id === defaultTrackId)
+    ? defaultTrackId
+    : tracks[0]?.id ?? 's-curve';
+
+  trackSelect.innerHTML = tracks
+    .map(
+      (t) =>
+        `<option value="${escapeHtml(t.id)}" ${
+          t.id === simState.trackId ? 'selected' : ''
+        }>${escapeHtml(t.name)}</option>`
+    )
+    .join('');
+}
+
+populateTrackDropdown(activeProfile);
 
 function updateTelemetryUI(t) {
   if (!t) return;
@@ -399,13 +430,14 @@ function updateTelemetryUI(t) {
   const grade = Number(t.gradePct ?? 0);
   const soc = Number(t.batterySocPct ?? 100);
   const rangeKm = Number(t.rangeRemainingKm ?? 0);
-  const tempC = Number(t.motorTempC ?? 42);
+  const tempC = Number(t.motorTempC ?? (activeProfile === 'us-mini' ? 22 : 42));
   const distM = Number(t.distanceM ?? 0);
   const curbHit = Boolean(t.curbCollision);
 
+  const offWarnThreshold = activeProfile === 'us-mini' ? 0.25 : 0.6;
   telOfftrack.textContent = `${maxOff.toFixed(2)} m`;
   telOfftrackCur.textContent = `Instant: ${curOff.toFixed(2)} m`;
-  cardOfftrack.className = `telem-card ${maxOff > 0.6 ? 'status-warn' : 'status-ok'}`;
+  cardOfftrack.className = `telem-card ${maxOff > offWarnThreshold ? 'status-warn' : 'status-ok'}`;
 
   telSwept.textContent = `${sweptW.toFixed(2)} m`;
   telRoadWidth.textContent = `Road: ${roadW.toFixed(1)} m`;
@@ -431,12 +463,15 @@ function updateTelemetryUI(t) {
     telSoc.textContent = `${soc.toFixed(1)}%`;
     telRange.textContent = `${rangeKm.toFixed(1)} km est. range`;
   } else {
-    const fuelL = Number(t.fuelRemainingL ?? 110);
-    telEnergyLabel.textContent = 'Diesel Fuel / Range';
+    const fuelL = Number(t.fuelRemainingL ?? (activeProfile === 'us-mini' ? 6.5 : 110));
+    telEnergyLabel.textContent =
+      simState.powertrain === 'gas' ? 'Gas Tank / Range' : 'Diesel Fuel / Range';
     telSoc.textContent = `${fuelL.toFixed(1)} L`;
     telRange.textContent = `${rangeKm.toFixed(1)} km est. range`;
   }
 
+  telTempLabel.textContent =
+    activeProfile === 'us-mini' ? 'Motor Temp (22°C Amb)' : 'Motor Temp (42°C Amb)';
   telTemp.textContent = `${tempC.toFixed(1)}°C`;
   cardTemp.className = `telem-card ${tempC > 85 ? 'status-warn' : ''}`;
   telDist.textContent = `Dist: ${Math.round(distM)} m`;
@@ -445,6 +480,7 @@ function updateTelemetryUI(t) {
 const simView = createTrackSimulatorView(
   app.querySelector('#sim-canvas-host'),
   {
+    scaleProfile: simState.scaleProfile,
     trackId: simState.trackId,
     steeringMode: simState.steeringMode,
     coachCount: simState.coachCount,
@@ -456,7 +492,8 @@ const simView = createTrackSimulatorView(
 );
 
 function refreshComparisonBanner() {
-  const track = TRACKS.find((t) => t.id === simState.trackId);
+  const tracks = getTracksForProfile(activeProfile);
+  const track = tracks.find((t) => t.id === simState.trackId);
   trackDescEl.textContent = track?.description ?? track?.name ?? '';
 
   if (typeof simView.getComparisonSummary !== 'function') return;
@@ -471,7 +508,9 @@ function refreshComparisonBanner() {
     const reductionPct = off2 > 0 ? ((1 - off4 / off2) * 100).toFixed(0) : '0';
     abBannerEl.innerHTML = `
       <div>
-        <strong>4WS vs 2WS A/B Check (${simState.coachCount} coaches):</strong>
+        <strong>4WS vs 2WS A/B Check (${
+          activeProfile === 'us-mini' ? '1:2.5 Mini' : '1:1 Mali'
+        }, ${simState.coachCount} coaches):</strong>
         4WS cuts off-tracking by <strong>${reductionPct}%</strong>
       </div>
       <div class="ab-metrics">
@@ -481,8 +520,6 @@ function refreshComparisonBanner() {
     `;
   }
 }
-
-refreshComparisonBanner();
 
 trackSelect.addEventListener('change', () => {
   simState.trackId = trackSelect.value;
@@ -503,8 +540,6 @@ app.querySelectorAll('#sim-steering .seg-btn').forEach((btn) => {
   });
 });
 
-const simCoachesInput = app.querySelector('#sim-coaches');
-const simCoachesVal = app.querySelector('#sim-coaches-val');
 simCoachesInput.addEventListener('input', () => {
   simState.coachCount = Number(simCoachesInput.value);
   simCoachesVal.textContent = `${simState.coachCount} coach${simState.coachCount > 1 ? 'es' : ''}`;
@@ -512,8 +547,6 @@ simCoachesInput.addEventListener('input', () => {
   refreshComparisonBanner();
 });
 
-const simSpeedInput = app.querySelector('#sim-speed');
-const simSpeedVal = app.querySelector('#sim-speed-val');
 simSpeedInput.addEventListener('input', () => {
   simState.targetSpeedKmh = Number(simSpeedInput.value);
   simSpeedVal.textContent = `${simState.targetSpeedKmh} km/h`;
@@ -539,7 +572,7 @@ app.querySelectorAll('#sim-surface .seg-btn').forEach((btn) => {
       b.classList.toggle('active', b === btn);
       b.classList.toggle('cyan', b === btn);
     });
-    simView.setConfig({ surface: simState.surface });
+    simView.setConfig({ surfaceOverride: simState.surface });
   });
 });
 
@@ -590,21 +623,32 @@ const cadExplodedWrap = app.querySelector('#cad-exploded-wrap');
 const cad2dSubviewGroup = app.querySelector('#cad-2d-subview-group');
 const cadViewportTitle = app.querySelector('#cad-viewport-title');
 const cadResetCamBtn = app.querySelector('#cad-reset-cam');
+const cadPtElecBtn = app.querySelector('#cad-pt-elec');
+const cadPtCombBtn = app.querySelector('#cad-pt-comb');
+const cadFrameLayerLabel = app.querySelector('#cad-layer-frame-label');
 
-let selectedCalloutId = CHASSIS_CALLOUTS[0]?.id ?? 'ladder-frame';
+let selectedCalloutId = 'ladder-frame';
+
+function getCalloutsForProfile(profile) {
+  return profile === 'us-mini' ? US_CHASSIS_CALLOUTS : CHASSIS_CALLOUTS;
+}
 
 function renderCalloutInspector(calloutId) {
-  selectedCalloutId = calloutId;
-  const item = CHASSIS_CALLOUTS.find((c) => c.id === calloutId) || CHASSIS_CALLOUTS[0];
+  const callouts = getCalloutsForProfile(activeProfile);
+  selectedCalloutId = calloutId || selectedCalloutId;
+  const item = callouts.find((c) => c.id === selectedCalloutId) || callouts[0];
   if (!item) return;
+  selectedCalloutId = item.id;
 
-  cadChipsEl.innerHTML = CHASSIS_CALLOUTS.map(
-    (c) => `
+  cadChipsEl.innerHTML = callouts
+    .map(
+      (c) => `
       <button type="button" class="callout-chip ${c.id === item.id ? 'active' : ''}" data-callout="${escapeHtml(c.id)}">
         ${escapeHtml(c.name)}
       </button>
     `
-  ).join('');
+    )
+    .join('');
 
   cadChipsEl.querySelectorAll('.callout-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -619,12 +663,18 @@ function renderCalloutInspector(calloutId) {
     });
   });
 
-  const tierClass =
-    item.originTier === 'mali-local'
-      ? 'badge-mali'
-      : item.originTier === 'west-africa-regional'
-        ? 'badge-regional'
-        : 'badge-import';
+  let badgeHtml = '';
+  if (item.originTier) {
+    const tierClass =
+      item.originTier === 'mali-local'
+        ? 'badge-mali'
+        : item.originTier === 'west-africa-regional'
+          ? 'badge-regional'
+          : 'badge-import';
+    badgeHtml = `<span class="badge ${tierClass}">${escapeHtml(item.originTier)}</span>`;
+  } else if (item.vendor) {
+    badgeHtml = `<span class="badge badge-ev">${escapeHtml(item.vendor)}</span>`;
+  }
 
   cadInspectorEl.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap;">
@@ -632,7 +682,7 @@ function renderCalloutInspector(calloutId) {
         <h3 style="margin:0;font-family:var(--font-display);font-size:16px;">${escapeHtml(item.name)}</h3>
         <div style="font-size:12px;color:var(--text-secondary);">${escapeHtml(item.category)}</div>
       </div>
-      <span class="badge ${tierClass}">${escapeHtml(item.originTier)}</span>
+      ${badgeHtml}
     </div>
     <dl class="inspector-kv">
       <dt>Material</dt>
@@ -640,7 +690,7 @@ function renderCalloutInspector(calloutId) {
       <dt>Dimensions</dt>
       <dd>${escapeHtml(item.dimensions)}</dd>
       <dt>Mass</dt>
-      <dd>${escapeHtml(String(item.massKg))} kg</dd>
+      <dd>${escapeHtml(String(item.massKg))} kg (${Math.round(Number(item.massKg) * 2.20462)} lb)</dd>
       <dt>Fabrication</dt>
       <dd style="font-family:var(--font-sans);">${escapeHtml(item.fabLocation)}</dd>
     </dl>
@@ -666,8 +716,6 @@ chassis2d = createChassisBlueprintView(cad2dHost, (calloutId) => {
   }
 });
 
-renderCalloutInspector(selectedCalloutId);
-
 app.querySelectorAll('#cad-mode .seg-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     cadMode = btn.dataset.val;
@@ -683,8 +731,8 @@ app.querySelectorAll('#cad-mode .seg-btn').forEach((btn) => {
     cadResetCamBtn.style.display = is3d ? 'inline-flex' : 'none';
     cad2dSubviewGroup.style.display = is3d ? 'none' : 'flex';
     cadViewportTitle.textContent = is3d
-      ? 'Tractor + Coach #1 — 3D Mechanical Assembly'
-      : 'Tractor + Coach #1 — 2D Engineering Blueprints';
+      ? `Tractor + Coach #1 — 3D Mechanical Assembly (${activeProfile === 'us-mini' ? '1:2.5 US Garage' : '1:1 Mali'})`
+      : `Tractor + Coach #1 — 2D Engineering Blueprints (${activeProfile === 'us-mini' ? '1:2.5 US Garage' : '1:1 Mali'})`;
     if (is3d && chassis3d && typeof chassis3d.resize === 'function') {
       requestAnimationFrame(() => chassis3d.resize());
     }
@@ -765,5 +813,147 @@ cadResetCamBtn.addEventListener('click', () => {
 // ---------------------------------------------------------------------------
 // Tab 3 & Tab 4 Views
 // ---------------------------------------------------------------------------
-createFeasibilityView(app.querySelector('#feasibility-host'));
-createSourcingMapView(app.querySelector('#sourcing-map-host'));
+const feasibilityView = createFeasibilityView(
+  app.querySelector('#feasibility-host'),
+  activeProfile
+);
+const sourcingMapView = createSourcingMapView(
+  app.querySelector('#sourcing-map-host'),
+  activeProfile
+);
+
+// ---------------------------------------------------------------------------
+// Global Build Profile Switcher Synchronization
+// ---------------------------------------------------------------------------
+function applyGlobalProfile(nextProfile, resetControls = true) {
+  activeProfile = nextProfile === 'mali-full' ? 'mali-full' : 'us-mini';
+  const isUs = activeProfile === 'us-mini';
+
+  // Header & switcher buttons
+  app.querySelectorAll('#global-profile-switcher .profile-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.profile === activeProfile);
+  });
+
+  if (isUs) {
+    brandSubtitleEl.innerHTML = `
+      <span class="badge badge-ev" style="padding:1px 6px;font-size:10px;">1:2.5 US GARAGE</span>
+      <span>2&quot;x2&quot; A36 Steel &middot; 48V BLDC / Predator 420cc &middot; Driveway S-Curve &amp; Off-the-Shelf US Vendors</span>
+    `;
+    tabBtnMap.innerHTML = `<span class="tab-badge">04</span> US Suppliers &amp; Build Guide`;
+  } else {
+    brandSubtitleEl.innerHTML = `
+      <span class="mali-flag-bar" aria-hidden="true"><span></span><span></span><span></span></span>
+      <span>Bamako 4WS Shuttle &middot; S355 Modular Chassis &middot; S-Curve &amp; UEMOA Supply Chain</span>
+    `;
+    tabBtnMap.innerHTML = `<span class="tab-badge">04</span> Mali &amp; Regional Map`;
+  }
+
+  // Tab 1: Track Simulation
+  simState.scaleProfile = activeProfile;
+  populateTrackDropdown(activeProfile);
+
+  if (resetControls) {
+    if (isUs) {
+      simCoachesInput.min = '1';
+      simCoachesInput.max = '3';
+      simState.coachCount = 2;
+      simCoachesInput.value = '2';
+
+      simSpeedInput.min = '3';
+      simSpeedInput.max = '16';
+      simState.targetSpeedKmh = 10;
+      simSpeedInput.value = '10';
+
+      if (simState.powertrain === 'diesel') {
+        simState.powertrain = 'gas';
+      }
+    } else {
+      simCoachesInput.min = '1';
+      simCoachesInput.max = '4';
+      simState.coachCount = 3;
+      simCoachesInput.value = '3';
+
+      simSpeedInput.min = '5';
+      simSpeedInput.max = '30';
+      simState.targetSpeedKmh = 18;
+      simSpeedInput.value = '18';
+
+      if (simState.powertrain === 'gas') {
+        simState.powertrain = 'diesel';
+      }
+    }
+  }
+
+  simCoachesVal.textContent = `${simState.coachCount} coach${simState.coachCount > 1 ? 'es' : ''}`;
+  simSpeedVal.textContent = `${simState.targetSpeedKmh} km/h`;
+
+  simPtElecBtn.textContent = isUs ? '48V LFP Electric' : 'Electric LFP';
+  simPtCombBtn.textContent = isUs ? 'Predator 420cc Gas' : 'Diesel';
+  simPtCombBtn.dataset.val = isUs ? 'gas' : 'diesel';
+
+  app.querySelectorAll('#sim-powertrain .seg-btn').forEach((b) => {
+    const active = b.dataset.val === simState.powertrain;
+    b.classList.toggle('active', active);
+    b.classList.toggle('emerald', active && simState.powertrain === 'electric');
+  });
+
+  simView.setConfig({
+    scaleProfile: activeProfile,
+    trackId: simState.trackId,
+    coachCount: simState.coachCount,
+    targetSpeedKmh: simState.targetSpeedKmh,
+    powertrain: simState.powertrain,
+    surfaceOverride: simState.surface,
+  });
+  refreshComparisonBanner();
+
+  // Tab 2: Chassis 3D & 2D Blueprints
+  cadFrameLayerLabel.textContent = isUs ? '2"x2" A36 Ladder Frame' : 'S355 Ladder Frame';
+  cadPtElecBtn.textContent = isUs ? '48V LFP' : 'Electric LFP';
+  cadPtCombBtn.textContent = isUs ? 'Predator 420cc Gas' : 'Diesel Donor';
+  cadPtCombBtn.dataset.val = isUs ? 'gas' : 'diesel';
+
+  // Keep CAD powertrain button state aligned
+  const activeCadPtBtn = app.querySelector('#cad-powertrain .seg-btn.active');
+  const nextCadPt = activeCadPtBtn?.dataset?.val || 'electric';
+  app.querySelectorAll('#cad-powertrain .seg-btn').forEach((b) => {
+    const active = b.dataset.val === nextCadPt;
+    b.classList.toggle('active', active);
+    b.classList.toggle('emerald', active && nextCadPt === 'electric');
+  });
+
+  if (chassis3d && typeof chassis3d.setScaleProfile === 'function') {
+    chassis3d.setScaleProfile(activeProfile);
+  }
+  if (chassis3d && typeof chassis3d.setPowertrain === 'function') {
+    chassis3d.setPowertrain(nextCadPt);
+  }
+  if (chassis2d && typeof chassis2d.setScaleProfile === 'function') {
+    chassis2d.setScaleProfile(activeProfile);
+  }
+
+  cadViewportTitle.textContent =
+    cadMode === '3d'
+      ? `Tractor + Coach #1 — 3D Mechanical Assembly (${isUs ? '1:2.5 US Garage' : '1:1 Mali'})`
+      : `Tractor + Coach #1 — 2D Engineering Blueprints (${isUs ? '1:2.5 US Garage' : '1:1 Mali'})`;
+
+  renderCalloutInspector(selectedCalloutId);
+
+  // Tab 3 & Tab 4
+  if (feasibilityView && typeof feasibilityView.setProfile === 'function') {
+    feasibilityView.setProfile(activeProfile);
+  }
+  if (sourcingMapView && typeof sourcingMapView.setProfile === 'function') {
+    sourcingMapView.setProfile(activeProfile);
+  }
+}
+
+app.querySelectorAll('#global-profile-switcher .profile-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (btn.dataset.profile === activeProfile) return;
+    applyGlobalProfile(btn.dataset.profile, true);
+  });
+});
+
+// Initialize default US Small-Scale (1:2.5 Garage) profile across all 4 tabs
+applyGlobalProfile('us-mini', true);

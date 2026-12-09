@@ -1,5 +1,6 @@
 /**
  * Track definitions and arc-length geometric sampler for the Mali Trackless Train simulator.
+ * Supports both 'mali-full' (1:1 commercial) and 'us-mini' (1:2.5 US garage prototype) profiles.
  * Zero external dependencies — pure ES module.
  *
  * Units: meters, radians, degrees (in segment definitions), percent grade.
@@ -8,13 +9,14 @@
 const DEG_TO_RAD = Math.PI / 180;
 
 /**
- * Metadata and parametric geometric segments for all 5 test tracks.
- * Every track begins with a 38 m straight entry corridor so a tractor + up to 4 coaches
- * (~34.6 m total length) spawns fully aligned on the track with zero initial articulation error.
+ * Metadata and parametric geometric segments for all 7 test tracks (5 Mali 1:1 + 2 US 1:2.5).
+ * Every track begins with a straight entry corridor so a tractor + up to 4 coaches
+ * spawns fully aligned on the track with zero initial articulation error.
  */
 export const TRACKS = [
   {
     id: 's-curve',
+    profile: 'mali-full',
     name: 'S-Curve / Double Chicane',
     shortName: 'S-Curve Chicane',
     description:
@@ -34,12 +36,13 @@ export const TRACKS = [
     ],
     speedBumps: [],
     landmarks: [
-      { label: 'Chicane Apex 1 (R 8.8 m)', s: 47 },
-      { label: 'Reversal Apex 2 (R 8.8 m)', s: 69 }
+      { label: 'Chicane Apex 1 (R 9.0 m)', s: 47 },
+      { label: 'Reversal Apex 2 (R 9.0 m)', s: 71 }
     ]
   },
   {
     id: 'roundabout',
+    profile: 'mali-full',
     name: 'Bamako Tight Roundabout & U-Turn',
     shortName: 'Bamako Roundabout',
     description:
@@ -60,6 +63,7 @@ export const TRACKS = [
   },
   {
     id: 'bamako-corridor',
+    profile: 'mali-full',
     name: 'Bamako ACI 2000 → Parc National Route',
     shortName: 'ACI 2000 → Parc National',
     description:
@@ -91,10 +95,11 @@ export const TRACKS = [
   },
   {
     id: 'figure-8',
+    profile: 'mali-full',
     name: 'Figure-8 Reversal Loop',
     shortName: 'Figure-8 Loop',
     description:
-      'Continuous 250° left-to-right steering transition through a central crossover, testing multi-coach articulation stability.',
+      'Continuous 245° left-to-right steering transition through a central crossover, testing multi-coach articulation stability.',
     roadWidthM: 4.8,
     recommendedSpeedKmh: 14,
     defaultSurface: 'asphalt',
@@ -111,6 +116,7 @@ export const TRACKS = [
   },
   {
     id: 'slalom',
+    profile: 'mali-full',
     name: 'Obstacle Bollard Slalom',
     shortName: 'Bollard Slalom',
     description:
@@ -134,6 +140,62 @@ export const TRACKS = [
     ],
     speedBumps: [{ s: 33, label: 'Gate Entry Strip' }],
     landmarks: [{ label: 'Bollard Gate Zone', s: 75 }]
+  },
+  {
+    id: 'us-driveway-scurve',
+    profile: 'us-mini',
+    name: 'US Driveway & Cul-de-Sac S-Curve',
+    shortName: 'Driveway S-Curve (7.5 ft)',
+    description:
+      '1:2.5 scale residential driveway & side-yard chicane (2.3 m / 7.5 ft wide, opposing R 3.4 m / 11.2 ft bends). Demonstrates 4WS clearance vs. 2WS curb strike.',
+    roadWidthM: 2.3,
+    recommendedSpeedKmh: 10,
+    defaultSurface: 'asphalt',
+    ambientTempC: 22,
+    segments: [
+      { type: 'straight', length: 14, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.35, angleDeg: 125, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 2.6, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.35, angleDeg: -145, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 2.6, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.45, angleDeg: 95, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 11, gradePct: 0, surface: 'asphalt' }
+    ],
+    speedBumps: [],
+    landmarks: [
+      { label: 'Side-Yard Chicane (R 11.2 ft)', s: 17.5 },
+      { label: 'Cul-de-Sac Reversal', s: 27 }
+    ]
+  },
+  {
+    id: 'us-parking-slalom',
+    profile: 'us-mini',
+    name: 'US Parking Lot Cone Slalom & 180° Hairpin',
+    shortName: 'Parking Cone Slalom',
+    description:
+      'Suburban parking lot validation course (2.6 m / 8.5 ft lane) combining alternating cone slalom gates with a tight R 3.0 m (9.8 ft) 180° hairpin turnaround.',
+    roadWidthM: 2.6,
+    recommendedSpeedKmh: 12,
+    defaultSurface: 'asphalt',
+    ambientTempC: 22,
+    segments: [
+      { type: 'straight', length: 14, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.2, angleDeg: 65, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 1.2, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.2, angleDeg: -130, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 1.2, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.2, angleDeg: 130, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 1.2, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.2, angleDeg: -65, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 4.0, gradePct: 0, surface: 'asphalt' },
+      { type: 'arc', radius: 3.0, angleDeg: 180, gradePct: 0, surface: 'asphalt' },
+      { type: 'straight', length: 13, gradePct: 0, surface: 'asphalt' }
+    ],
+    speedBumps: [{ s: 12.5, label: 'Driveway Apron Lip' }],
+    landmarks: [
+      { label: 'Cone Slalom Gates', s: 24 },
+      { label: '180° Hairpin (R 9.8 ft)', s: 41 }
+    ]
   }
 ];
 
@@ -172,7 +234,6 @@ function buildCompiledSegments(track) {
       const sign = angleRad >= 0 ? 1 : -1;
       const len = Math.abs(angleRad) * seg.radius;
       const curvature = sign / seg.radius;
-      // Circle center perpendicular to initial heading
       const cx = x - sign * seg.radius * Math.sin(heading);
       const cy = y + sign * seg.radius * Math.cos(heading);
       const startAngle = Math.atan2(y - cy, x - cx);
@@ -205,7 +266,7 @@ function buildCompiledSegments(track) {
   return { compiled, totalLengthM: sStart };
 }
 
-function evaluateAtS(compiled, totalLengthM, speedBumps, sQuery) {
+function evaluateAtS(compiled, totalLengthM, speedBumps, sQuery, bumpHalfWidth = 1.25) {
   const s = Math.max(0, Math.min(totalLengthM, sQuery));
   let seg = compiled[compiled.length - 1];
   for (let i = 0; i < compiled.length; i++) {
@@ -229,7 +290,6 @@ function evaluateAtS(compiled, totalLengthM, speedBumps, sQuery) {
     heading = seg.heading0 + seg.sign * (localS / seg.radius);
   }
 
-  // Smooth grade transitions slightly at segment edges
   let gradePct = seg.gradePct;
   const blendDist = 4.0;
   const segIndex = compiled.indexOf(seg);
@@ -245,7 +305,7 @@ function evaluateAtS(compiled, totalLengthM, speedBumps, sQuery) {
 
   let isSpeedBump = false;
   for (let i = 0; i < speedBumps.length; i++) {
-    if (Math.abs(s - speedBumps[i].s) <= 1.25) {
+    if (Math.abs(s - speedBumps[i].s) <= bumpHalfWidth) {
       isSpeedBump = true;
       break;
     }
@@ -264,10 +324,18 @@ function evaluateAtS(compiled, totalLengthM, speedBumps, sQuery) {
 }
 
 /**
- * Look up a track definition by ID (defaults to 's-curve' if unknown).
+ * Look up a track definition by ID (defaults to first track if unknown).
  */
 export function getTrackById(trackId) {
   return TRACKS.find((t) => t.id === trackId) || TRACKS[0];
+}
+
+/**
+ * Return tracks matching the requested scale profile ('mali-full' | 'us-mini').
+ */
+export function getTracksForProfile(scaleProfile = 'mali-full') {
+  const target = scaleProfile === 'us-mini' ? 'us-mini' : 'mali-full';
+  return TRACKS.filter((t) => t.profile === target);
 }
 
 /**
@@ -275,20 +343,14 @@ export function getTrackById(trackId) {
  *
  * @param {string} trackId
  * @param {number} [numSamples=400]
- * @returns {{
- *   track: object,
- *   samples: Array<{ x: number, y: number, s: number, heading: number, curvature: number, gradePct: number, surface: string, isSpeedBump: boolean }>,
- *   totalLengthM: number,
- *   roadWidthM: number,
- *   bounds: { minX: number, maxX: number, minY: number, maxY: number },
- *   obstacles: Array<{ x: number, y: number, s: number, side: number }>
- * }}
  */
 export function sampleTrack(trackId, numSamples = 400) {
   const track = getTrackById(trackId);
   const count = Math.max(20, Math.floor(numSamples));
   const { compiled, totalLengthM } = buildCompiledSegments(track);
   const speedBumps = track.speedBumps || [];
+  const isMini = track.profile === 'us-mini';
+  const bumpHalfWidth = isMini ? 0.55 : 1.25;
 
   const samples = [];
   const halfRoad = track.roadWidthM / 2;
@@ -299,7 +361,7 @@ export function sampleTrack(trackId, numSamples = 400) {
 
   for (let i = 0; i < count; i++) {
     const s = (i / (count - 1)) * totalLengthM;
-    const pt = evaluateAtS(compiled, totalLengthM, speedBumps, s);
+    const pt = evaluateAtS(compiled, totalLengthM, speedBumps, s, bumpHalfWidth);
     samples.push(pt);
 
     if (pt.x - halfRoad < minX) minX = pt.x - halfRoad;
@@ -308,16 +370,16 @@ export function sampleTrack(trackId, numSamples = 400) {
     if (pt.y + halfRoad > maxY) maxY = pt.y + halfRoad;
   }
 
-  // Generate slalom bollard markers at curve apexes on the inside edge of the corridor
+  // Generate slalom bollard / cone markers at curve apexes on the inside edge of the corridor
   const obstacles = [];
-  if (track.id === 'slalom') {
+  if (track.id === 'slalom' || track.id === 'us-parking-slalom') {
     for (const seg of compiled) {
       if (seg.type === 'arc' && Math.abs(seg.angleRad) > 0.9) {
         const sMid = (seg.sStart + seg.sEnd) / 2;
-        const pt = evaluateAtS(compiled, totalLengthM, speedBumps, sMid);
+        const pt = evaluateAtS(compiled, totalLengthM, speedBumps, sMid, bumpHalfWidth);
         const nx = -Math.sin(pt.heading);
         const ny = Math.cos(pt.heading);
-        const offset = seg.sign * (halfRoad + 0.35);
+        const offset = seg.sign * (halfRoad + (isMini ? 0.22 : 0.35));
         obstacles.push({
           x: pt.x + nx * offset,
           y: pt.y + ny * offset,
@@ -328,16 +390,17 @@ export function sampleTrack(trackId, numSamples = 400) {
     }
   }
 
+  const margin = isMini ? 1.2 : 2.0;
   return {
     track,
     samples,
     totalLengthM,
     roadWidthM: track.roadWidthM,
     bounds: {
-      minX: minX - 2,
-      maxX: maxX + 2,
-      minY: minY - 2,
-      maxY: maxY + 2
+      minX: minX - margin,
+      maxX: maxX + margin,
+      minY: minY - margin,
+      maxY: maxY + margin
     },
     obstacles
   };
